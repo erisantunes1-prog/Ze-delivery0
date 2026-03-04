@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Organizador de Rotas - Zé Delivery</title>
+
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #111;
+    color: white;
+    text-align: center;
+    padding: 20px;
+}
+textarea {
+    width: 90%;
+    height: 150px;
+    margin: 10px 0;
+    border-radius: 10px;
+    padding: 10px;
+}
+button {
+    padding: 12px 20px;
+    margin: 8px;
+    border-radius: 10px;
+    border: none;
+    cursor: pointer;
+    font-weight: bold;
+}
+.btn { background: #00c853; color: white; }
+.btn2 { background: #2962ff; color: white; }
+.next { background: #ff9100; color: white; }
+.result { margin-top: 20px; word-break: break-all; }
+.entrega-item {
+    background: #222;
+    padding: 8px;
+    margin: 5px;
+    border-radius: 8px;
+}
+.concluida {
+    text-decoration: line-through;
+    opacity: 0.6;
+}
+</style>
+</head>
+<body>
+
+<h1>🚚 Organizador de Rotas - Zé Delivery</h1>
+
+<p>Cole os endereços (um por linha):</p>
+
+<textarea id="enderecos"></textarea><br>
+
+<button class="btn" onclick="gerarRota()">Gerar Rota Google Maps</button>
+<button class="btn2" onclick="abrirWazeUltimo()">Abrir Último no Waze</button>
+<button class="next" onclick="proximaEntrega()">Próxima Entrega</button>
+<button onclick="limpar()">Limpar</button>
+
+<div class="result" id="resultado"></div>
+<div id="listaEntregas"></div>
+<div id="painelExtra" style="margin-top:20px;"></div>
+
+<script>
+
+const API_KEY = "eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgiLCJpZCI6IjhiMzA4YjMyZjZlNzRmMjg4YTk3YmY5MTI0OTYyMDdlIiwiaCI6Im11cm11cjY0In0=";
+
+let listaGlobal = [];
+let indiceAtual = 0;
+let coordenadas = [];
+
+async function geocodificar(endereco) {
+    let response = await fetch(
+        `https://api.openrouteservice.org/geocode/search?api_key=${API_KEY}&text=${encodeURIComponent(endereco)}`
+    );
+    let data = await response.json();
+    if (data.features.length > 0) {
+        return data.features[0].geometry.coordinates;
+    }
+    return null;
+}
+
+async function gerarRota() {
+
+    let texto = document.getElementById("enderecos").value.trim();
+    if (!texto) return alert("Digite os endereços!");
+
+    listaGlobal = texto.split("\n");
+    coordenadas = [];
+    indiceAtual = 0;
+
+    for (let endereco of listaGlobal) {
+        let coord = await geocodificar(endereco);
+        if (coord) coordenadas.push(coord);
+    }
+
+    let response = await fetch(
+        "https://api.openrouteservice.org/optimization",
+        {
+            method: "POST",
+            headers: {
+                "Authorization": API_KEY,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                jobs: coordenadas.map((c, i) => ({
+                    id: i,
+                    location: c
+                })),
+                vehicles: [{
+                    id: 1,
+                    profile: "driving-car",
+                    start: coordenadas[0]
+                }]
+            })
+        }
+    );
+
+    let data = await response.json();
+
+    let ordem = data.routes[0].steps
+        .filter(s => s.type === "job")
+        .map(s => s.job);
+
+    listaGlobal = ordem.map(i => listaGlobal[i]);
+    coordenadas = ordem.map(i => coordenadas[i]);
+
+    let km = (data.routes[0].distance / 1000).toFixed(2);
+    let tempo = Math.round(data.routes[0].duration / 60);
+
+    atualizarPainel(km, tempo);
+    mostrarLista();
+    gerarLinkMaps();
+}
+
+function gerarLinkMaps() {
+    let origem = listaGlobal[0];
+    let destino = listaGlobal[listaGlobal.length - 1];
+    let waypoints = listaGlobal.slice(1, -1).join("|");
+
+    let link = "https://www.google.com/maps/dir/?api=1" +
+               "&origin=" + encodeURIComponent(origem) +
+               "&destination=" + encodeURIComponent(destino) +
+               "&waypoints=" + encodeURIComponent(waypoints);
+
+    document.getElementById("resultado").innerHTML =
+        "<b>Google Maps:</b><br><a href='" + link + "' target='_blank'>" + link + "</a>";
+}
+
+function atualizarPainel(km, tempo) {
+    document.getElementById("painelExtra").innerHTML =
+        "<h3>📊 Resumo da Rota</h3>" +
+        "Total de Entregas: <b>" + listaGlobal.length + "</b><br>" +
+        "KM real: <b>" + km + " km</b><br>" +
+        "Tempo real: <b>" + tempo + " min</b>";
+}
+
+function mostrarLista() {
+    let container = document.getElementById("listaEntregas");
+    container.innerHTML = "<h3>📦 Entregas Otimizadas:</h3>";
+
+    listaGlobal.forEach((e, i) => {
+        container.innerHTML +=
+            "<div class='entrega-item'>" + (i+1) + " - " + e + "</div>";
+    });
+}
+
+function abrirWazeUltimo() {
+    if (!listaGlobal.length) return;
+    let destino = listaGlobal[listaGlobal.length - 1];
+    window.open("https://www.waze.com/ul?q=" + encodeURIComponent(destino) + "&navigate=yes");
+}
+
+function proximaEntrega() {
+    if (indiceAtual >= listaGlobal.length) return;
+    let destino = listaGlobal[indiceAtual++];
+    window.open("https://www.waze.com/ul?q=" + encodeURIComponent(destino) + "&navigate=yes");
+}
+
+function limpar() {
+    document.getElementById("enderecos").value = "";
+    document.getElementById("resultado").innerHTML = "";
+    document.getElementById("listaEntregas").innerHTML = "";
+    document.getElementById("painelExtra").innerHTML = "";
+    listaGlobal = [];
+    coordenadas = [];
+    indiceAtual = 0;
+}
+
+</script>
+</body>
+</html>
